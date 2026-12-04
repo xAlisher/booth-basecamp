@@ -192,6 +192,7 @@ private:
     QString     m_source = QStringLiteral("external");   // "external" (OBS/Liquidsoap) | "playlist"
     QJsonObject m_playlistCfg;                           // {items, shuffle, loop}; persisted in station.json
     QString     m_nowPlayingOverride;                    // set by setNowPlaying(); wins over the track title
+    QString     m_announceError;                         // #98 last delivery refusal of an announce ("" = sending fine)
     void        ensurePlaylist();
     QString     playlistRtmpUrl() const;
     QString     startPlaylist();                         // "" ok, else an error code

@@ -689,6 +689,8 @@ QString RadioModulePlugin::getStreamStatus()
                               .arg(lanIp()).arg(port("RADIO_HLS_PORT", 8888)).arg(m_path);
         }
     }
+    // #98 why announces aren't going out (e.g. no RLN membership yet): the UI shows it instead of a silent station
+    if (m_mediamtx && !m_announceError.isEmpty()) r["announceError"] = m_announceError;
     if (state != m_lastStreamState) {
         m_lastStreamState = state;
         emit eventResponse("streamStatusChanged", QVariantList() << state);
@@ -753,18 +755,17 @@ bool RadioModulePlugin::ensureDeliveryNode()
     const QString dver = deliveryModuleVersion();
     QJsonObject cfg;
     if (deliveryIsV04Plus(dver) && qEnvironmentVariable("RADIO_DELIVERY_LEGACY_CONFIG").isEmpty()) {
-        // #98 delivery_module >= 0.4 (Testnet v0.4): the logos.test preset now carries the REDEPLOYED fleet
-        // (new peer ids: the hardcoded entry nodes below are dead) and runs relay + Mix RLN, so a plain
-        // logos.test node can't send without a membership on the new registry. The supported way to send
-        // without one: name the preset (fleet, cluster 2, 8 shards come from it) and DROP both memberships
-        // with rln-relay:false + mix:false. Validation is off on logos.test, so relays carry the announces.
-        // Live-probed 2026-12-04 (delivery 0.4.0): rlnState Disabled, Connected, 3/3 sends propagated and
-        // received by a plain logos.test node.
+        // #98 delivery_module >= 0.4 (Testnet v0.4): the logos.test preset carries the REDEPLOYED fleet (new peer
+        // ids: the hardcoded entry nodes below are dead) and runs relay + Mix RLN. RLN is MANDATORY for Booth:
+        // every announce carries an RLN proof, so the station is rate-limited like any other sender and keeps
+        // working when relays start validating. The node needs an active membership on the preset's registry;
+        // rln_module asks the network's membership allocator for one on its own (no wallet, no manual step;
+        // seen live 2026-12-04: a fresh logos.test node held an active relay membership within minutes).
+        // Until it has one, delivery refuses each send; announceOnce surfaces that and the heartbeat retries.
         cfg = QJsonObject{{"logLevel", "INFO"}, {"mode", "Core"}, {"relay", true},
                           {"tcpPort", qEnvironmentVariableIntValue("RADIO_DELIVERY_TCP_PORT")},
                           {"discv5UdpPort", qEnvironmentVariableIntValue("RADIO_DELIVERY_UDP_PORT")},
-                          {"preset", qEnvironmentVariable("RADIO_DELIVERY_PRESET", QStringLiteral("logos.test"))},
-                          {"rln-relay", false}, {"mix", false}};
+                          {"preset", qEnvironmentVariable("RADIO_DELIVERY_PRESET", QStringLiteral("logos.test"))}};
         const QString entry = qEnvironmentVariable("RADIO_DELIVERY_ENTRY_NODES");   // only if a host overrides
         if (!entry.isEmpty()) {
             QJsonArray nodes;
@@ -772,7 +773,7 @@ bool RadioModulePlugin::ensureDeliveryNode()
             cfg["entryNodes"] = nodes;
         }
         qDebug() << "RadioModulePlugin: delivery" << (dver.isEmpty() ? QStringLiteral("(version unknown)") : dver)
-                 << "-> logos.test preset, relay RLN + Mix dropped";
+                 << "-> logos.test preset, RLN on (membership from the allocator)";
     } else {
         // delivery_module 0.3.x: the #92 config (preset "" + logos.test spelled out, the then-current fleet)
         cfg = QJsonObject{{"logLevel", "INFO"}, {"mode", "Core"}, {"relay", true}};
@@ -996,8 +997,12 @@ QString RadioModulePlugin::announceOnce()
     // no membership on a shared RLN-on node) with an error and NO event. Make a refusal visible.
     {
         const QJsonObject so = QJsonDocument::fromJson(sent.toString().toUtf8()).object();
-        if (!so.isEmpty() && so.contains(QStringLiteral("success")) && !so.value(QStringLiteral("success")).toBool())
-            qWarning() << "RadioModulePlugin: announce refused by delivery:" << so.value(QStringLiteral("error")).toString();
+        if (!so.isEmpty() && so.contains(QStringLiteral("success")) && !so.value(QStringLiteral("success")).toBool()) {
+            m_announceError = so.value(QStringLiteral("error")).toString().left(200);
+            qWarning() << "RadioModulePlugin: announce refused by delivery:" << m_announceError;
+            return result(false, QStringLiteral("refused"), payload, 0);
+        }
+        m_announceError.clear();
     }
     const int seq = m_announceSeq++;
     qDebug() << "RadioModulePlugin: announced seq" << seq << "on" << m_announceTopic;
