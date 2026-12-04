@@ -91,6 +91,22 @@ QProcessEnvironment cleanSpawnEnv() {
     e.remove(QStringLiteral("DYLD_INSERT_LIBRARIES"));
     return e;
 }
+// Version of the installed delivery_module ("" if unknown). Modules sit side by side under <profile>/modules/,
+// so its manifest is next to ours. Used to pick a createNode config the installed delivery understands.
+QString deliveryModuleVersion() {
+    const QString d = moduleDir();
+    if (d.isEmpty()) return QString();
+    QFile f(QFileInfo(d).dir().absoluteFilePath(QStringLiteral("delivery_module/manifest.json")));
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    return QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("version")).toString();
+}
+// true for delivery_module >= 0.4 (and when unknown: current hosts ship 0.4+)
+bool deliveryIsV04Plus(const QString& v) {
+    if (v.isEmpty()) return true;
+    const QStringList p = v.split(QLatin1Char('.'));
+    const int major = p.value(0).toInt(), minor = p.value(1).toInt();
+    return major > 0 || minor >= 4;
+}
 // #91 env for a helper that may be BUNDLED in <moduleDir>/bin: on Linux point the loader at the bundle dir.
 // The bundle's rpath already covers it ($ORIGIN), but the module builder's packaging rewrites rpaths, so this
 // keeps bundled ffmpeg/tor working even if a builder change drops $ORIGIN again. System binaries are untouched.
@@ -162,10 +178,10 @@ void RadioModulePlugin::initLogos(LogosAPI* api)
         qWarning() << "RadioModulePlugin: reaped" << reaped << "orphaned helper process(es)";
     // #11 — if a stream was active before a restart, re-spawn its origin with the same path/key.
     QTimer::singleShot(1500, this, [this]{ resumeStreamIfPersisted(); });
-    emit eventResponse("initialized", QVariantList() << "radio_module" << "0.2.1");
+    emit eventResponse("initialized", QVariantList() << "radio_module" << "0.2.2");
 }
 
-QString RadioModulePlugin::ping() { return ok("\"version\":\"0.2.1\""); }
+QString RadioModulePlugin::ping() { return ok("\"version\":\"0.2.2\""); }
 
 // ---------------------------------------------------------------------------
 // #2 spawn + #3 mint — start/stop the MediaMTX origin and return the OBS card.
@@ -221,8 +237,12 @@ QString RadioModulePlugin::writeMediaMtxConfig() const
       << "hlsVariant: mpegts\n"
       << "hlsSegmentCount: 24\n"
       << "hlsSegmentDuration: 1s\n"
-      << "webrtc: yes\n"   // WHIP ingest endpoint (OBS 30+)
-      << "srt: yes\n"
+      // WHIP (WebRTC) + SRT are ingest paths for EXTERNAL software only. A playlist station feeds RTMP over
+      // loopback, so it turns both off: fewer open ports, and no clash on WebRTC's ICE UDP port (8189 by
+      // default), which stopped a second station on the same host from starting (#98 test, 2026-12-04).
+      << "webrtc: " << (m_source == QLatin1String("playlist") ? "no" : "yes") << "\n"
+      << "webrtcLocalUDPAddress: :" << port("RADIO_WEBRTC_UDP_PORT", 8189) << "\n"
+      << "srt: " << (m_source == QLatin1String("playlist") ? "no" : "yes") << "\n"
       << "rtsp: no\n"
       << "authInternalUsers:\n"
       << "- user: any\n"
@@ -730,32 +750,58 @@ bool RadioModulePlugin::ensureDeliveryNode()
     // its RLN send gate on for the NAME "logos.test" only, src/rln_presets.cpp) + logos.test spelled out:
     // cluster 2, 8 shards, 150KiB, discv5 + kad discovery, reliability, the logos.test fleet. Mirrors
     // logos-delivery's LogosTestConf. Holds until relays validate RLN (≥ v0.4).
-    QJsonObject cfg{{"logLevel", "INFO"}, {"mode", "Core"}, {"relay", true}};
-    cfg["preset"] = qEnvironmentVariable("RADIO_DELIVERY_PRESET", QString());
-    cfg["clusterId"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_CLUSTER_ID") > 0
-        ? qEnvironmentVariableIntValue("RADIO_DELIVERY_CLUSTER_ID") : 2;
-    cfg["numShardsInNetwork"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_NUM_SHARDS") > 0
-        ? qEnvironmentVariableIntValue("RADIO_DELIVERY_NUM_SHARDS") : 8;
-    cfg["maxMessageSize"] = QStringLiteral("150KiB");
-    cfg["discv5Discovery"] = true;
-    cfg["enableKadDiscovery"] = true;
-    cfg["reliabilityEnabled"] = true;
-    cfg["tcpPort"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_TCP_PORT");     // unset → 0 → OS-assigned
-    cfg["discv5UdpPort"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_UDP_PORT");
-    QString entry = qEnvironmentVariable("RADIO_DELIVERY_ENTRY_NODES");
-    if (entry.isEmpty()) {
-        entry = QStringLiteral(
-            "/dns4/node-01.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmQ9X2xDfPG3uL77V9piYDhjq14JhKCtcmNYsTMKNqrKCj,"
-            "/dns4/node-02.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmB8NYprrfQrgWVzsJtYWkfjsXbmJEGNMG6othXsQ53BwG,"
-            "/dns4/node-01.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmF8WtwGPmeGHgYAX2277jHgy5cW9F7zsB8EqUjBZQAZQ3,"
-            "/dns4/node-02.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmUuXhUW9bdJpzN1kfDziFiUZo4bszTk66cvr7uuyCHXR7,"
-            "/dns4/node-01.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmL3oU95jh1BZHozn3uNhx8HEneirgr8M1jEAapzXGDqRF,"
-            "/dns4/node-02.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAm28CoBZjpyxsanC8tQpbvZ7bZJnVYuB1EgFzb571qpWsV");
+    const QString dver = deliveryModuleVersion();
+    QJsonObject cfg;
+    if (deliveryIsV04Plus(dver) && qEnvironmentVariable("RADIO_DELIVERY_LEGACY_CONFIG").isEmpty()) {
+        // #98 delivery_module >= 0.4 (Testnet v0.4): the logos.test preset now carries the REDEPLOYED fleet
+        // (new peer ids: the hardcoded entry nodes below are dead) and runs relay + Mix RLN, so a plain
+        // logos.test node can't send without a membership on the new registry. The supported way to send
+        // without one: name the preset (fleet, cluster 2, 8 shards come from it) and DROP both memberships
+        // with rln-relay:false + mix:false. Validation is off on logos.test, so relays carry the announces.
+        // Live-probed 2026-12-04 (delivery 0.4.0): rlnState Disabled, Connected, 3/3 sends propagated and
+        // received by a plain logos.test node.
+        cfg = QJsonObject{{"logLevel", "INFO"}, {"mode", "Core"}, {"relay", true},
+                          {"tcpPort", qEnvironmentVariableIntValue("RADIO_DELIVERY_TCP_PORT")},
+                          {"discv5UdpPort", qEnvironmentVariableIntValue("RADIO_DELIVERY_UDP_PORT")},
+                          {"preset", qEnvironmentVariable("RADIO_DELIVERY_PRESET", QStringLiteral("logos.test"))},
+                          {"rln-relay", false}, {"mix", false}};
+        const QString entry = qEnvironmentVariable("RADIO_DELIVERY_ENTRY_NODES");   // only if a host overrides
+        if (!entry.isEmpty()) {
+            QJsonArray nodes;
+            for (const QString& a : entry.split(QLatin1Char(','), Qt::SkipEmptyParts)) nodes.append(a.trimmed());
+            cfg["entryNodes"] = nodes;
+        }
+        qDebug() << "RadioModulePlugin: delivery" << (dver.isEmpty() ? QStringLiteral("(version unknown)") : dver)
+                 << "-> logos.test preset, relay RLN + Mix dropped";
+    } else {
+        // delivery_module 0.3.x: the #92 config (preset "" + logos.test spelled out, the then-current fleet)
+        cfg = QJsonObject{{"logLevel", "INFO"}, {"mode", "Core"}, {"relay", true}};
+        cfg["preset"] = qEnvironmentVariable("RADIO_DELIVERY_PRESET", QString());
+        cfg["clusterId"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_CLUSTER_ID") > 0
+            ? qEnvironmentVariableIntValue("RADIO_DELIVERY_CLUSTER_ID") : 2;
+        cfg["numShardsInNetwork"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_NUM_SHARDS") > 0
+            ? qEnvironmentVariableIntValue("RADIO_DELIVERY_NUM_SHARDS") : 8;
+        cfg["maxMessageSize"] = QStringLiteral("150KiB");
+        cfg["discv5Discovery"] = true;
+        cfg["enableKadDiscovery"] = true;
+        cfg["reliabilityEnabled"] = true;
+        cfg["tcpPort"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_TCP_PORT");     // unset → 0 → OS-assigned
+        cfg["discv5UdpPort"] = qEnvironmentVariableIntValue("RADIO_DELIVERY_UDP_PORT");
+        QString entry = qEnvironmentVariable("RADIO_DELIVERY_ENTRY_NODES");
+        if (entry.isEmpty()) {
+            entry = QStringLiteral(
+                "/dns4/node-01.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmQ9X2xDfPG3uL77V9piYDhjq14JhKCtcmNYsTMKNqrKCj,"
+                "/dns4/node-02.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmB8NYprrfQrgWVzsJtYWkfjsXbmJEGNMG6othXsQ53BwG,"
+                "/dns4/node-01.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmF8WtwGPmeGHgYAX2277jHgy5cW9F7zsB8EqUjBZQAZQ3,"
+                "/dns4/node-02.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmUuXhUW9bdJpzN1kfDziFiUZo4bszTk66cvr7uuyCHXR7,"
+                "/dns4/node-01.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmL3oU95jh1BZHozn3uNhx8HEneirgr8M1jEAapzXGDqRF,"
+                "/dns4/node-02.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAm28CoBZjpyxsanC8tQpbvZ7bZJnVYuB1EgFzb571qpWsV");
+        }
+        QJsonArray nodes;
+        for (const QString& a : entry.split(QLatin1Char(','), Qt::SkipEmptyParts))
+            nodes.append(a.trimmed());
+        if (!nodes.isEmpty()) cfg["entryNodes"] = nodes;
     }
-    QJsonArray nodes;
-    for (const QString& a : entry.split(QLatin1Char(','), Qt::SkipEmptyParts))
-        nodes.append(a.trimmed());
-    if (!nodes.isEmpty()) cfg["entryNodes"] = nodes;
     const QString cfgJson = QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact));
     qDebug() << "RadioModulePlugin: delivery createNode" << cfgJson;
     m_delivery->invokeRemoteMethod("delivery_module", "createNode", cfgJson);
@@ -945,7 +991,14 @@ QString RadioModulePlugin::announceOnce()
         wire = StationCrypto::encryptAnnounce(m_encryptKey, payload.toUtf8(), m_announceSeg);
         if (wire.isEmpty()) return result(false, "encrypt_failed", payload, 0);
     }
-    m_delivery->invokeRemoteMethod("delivery_module", "send", m_announceTopic, wire);
+    const QVariant sent = m_delivery->invokeRemoteMethod("delivery_module", "send", m_announceTopic, wire);
+    // #98 delivery >= 0.4 returns the message hash, or refuses (not started / no reachable peer / RLN budget /
+    // no membership on a shared RLN-on node) with an error and NO event. Make a refusal visible.
+    {
+        const QJsonObject so = QJsonDocument::fromJson(sent.toString().toUtf8()).object();
+        if (!so.isEmpty() && so.contains(QStringLiteral("success")) && !so.value(QStringLiteral("success")).toBool())
+            qWarning() << "RadioModulePlugin: announce refused by delivery:" << so.value(QStringLiteral("error")).toString();
+    }
     const int seq = m_announceSeq++;
     qDebug() << "RadioModulePlugin: announced seq" << seq << "on" << m_announceTopic;
     return result(true, QString(), payload, seq);
