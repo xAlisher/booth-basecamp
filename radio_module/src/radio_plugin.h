@@ -37,7 +37,7 @@ public:
 
     // PluginInterface
     QString name() const override { return "radio_module"; }
-    QString version() const override { return "0.2.1"; }
+    QString version() const override { return "0.2.2"; }
     // initLogos is NOT a PluginInterface virtual (it's a commented-out TODO in interface.h);
     // the host calls it via the meta-object system, so declare it Q_INVOKABLE, not override.
     Q_INVOKABLE void initLogos(LogosAPI* api);
@@ -192,6 +192,7 @@ private:
     QString     m_source = QStringLiteral("external");   // "external" (OBS/Liquidsoap) | "playlist"
     QJsonObject m_playlistCfg;                           // {items, shuffle, loop}; persisted in station.json
     QString     m_nowPlayingOverride;                    // set by setNowPlaying(); wins over the track title
+    QString     m_announceError;                         // #98 last delivery refusal of an announce ("" = sending fine)
     void        ensurePlaylist();
     QString     playlistRtmpUrl() const;
     QString     startPlaylist();                         // "" ok, else an error code

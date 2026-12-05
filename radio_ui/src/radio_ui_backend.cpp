@@ -251,6 +251,15 @@ void RadioUiBackend::applyStreamStatus(const QString& json)
     if (o.contains(QStringLiteral("onion")))      setOnionAddr(o.value(QStringLiteral("onion")).toString());
     if (o.contains(QStringLiteral("onionReady"))) setOnionReady(o.value(QStringLiteral("onionReady")).toBool());
     setOnionError(o.value(QStringLiteral("onionError")).toString());
+    // #98 delivery >= 0.4 refuses an announce outright (e.g. the RLN membership isn't active yet). Say so once
+    // per change instead of leaving a "live" station that nobody can discover.
+    static QString lastAnnounceError;
+    const QString ae = o.value(QStringLiteral("announceError")).toString();
+    if (ae != lastAnnounceError) {
+        lastAnnounceError = ae;
+        emit activity(ae.isEmpty() ? QStringLiteral("Announcing to listeners")
+                                   : QStringLiteral("Not announcing yet: ") + ae);
+    }
 }
 
 void RadioUiBackend::applyStreamCard(const QString& json)
