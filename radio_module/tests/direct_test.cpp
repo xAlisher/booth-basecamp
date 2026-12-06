@@ -32,6 +32,10 @@ int main(int argc, char** argv) {
 
     // --- #6 gating: nothing streaming yet → announce is gated 'not_live' ---
     RadioModulePlugin p;
+    // receiver#118: the same-Basecamp listener read is empty while nothing is announced.
+    auto localAnnounce = [&]{ return QJsonDocument::fromJson(p.getLocalAnnounce().toUtf8()).object(); };
+    ok(localAnnounce().value("ok").toBool() && localAnnounce().value("announce").toString().isEmpty(),
+       "getLocalAnnounce empty before streaming (receiver#118)");
     ok(QJsonDocument::fromJson(p.announceOnce().toUtf8()).object().value("reason").toString() == "not_live",
        "announce gated 'not_live' before streaming");
 
@@ -84,6 +88,11 @@ int main(int argc, char** argv) {
         // #18: the announce must NOT leak the publish secret.
         const QString plStr = QString::fromUtf8(QJsonDocument(pl).toJson(QJsonDocument::Compact));
         ok(!plStr.contains("pass=") && !plStr.contains("publisher"), "announce carries no publish secret");
+        // receiver#118: the announce the heartbeat built is readable locally even though delivery is absent,
+        // byte-for-byte the payload (so the receiver's signature check sees the signed bytes).
+        const QString local = localAnnounce().value("announce").toString();
+        ok(!local.isEmpty() && QJsonDocument::fromJson(local.toUtf8()).object() == pl,
+           "getLocalAnnounce returns the built announce while live, even when the send fails (receiver#118)");
     }
 
     // --- #10 heartbeat: while live, the timer re-fires announceOnce (RADIO_HEARTBEAT_MS set small) ---
@@ -113,6 +122,7 @@ int main(int argc, char** argv) {
 
     // --- stopStream tears it down ---
     p.stopStream();
+    ok(localAnnounce().value("announce").toString().isEmpty(), "getLocalAnnounce empty after stopStream (receiver#118)");
     QThread::msleep(800);
     ok(!mtxApiUp(apiPort), "MediaMTX down after stopStream");
 

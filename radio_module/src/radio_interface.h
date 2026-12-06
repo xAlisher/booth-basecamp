@@ -25,7 +25,7 @@ public:
     virtual ~RadioModuleInterface() = default;
 
     // --- Health / scaffold (#1) ---
-    /** Liveness check. @return {"ok":true,"version":"0.2.2"} */
+    /** Liveness check. @return {"ok":true,"version":"0.2.3"} */
     Q_INVOKABLE virtual QString ping() = 0;
 
     // --- Stream / origin (host side) — Epic B/C/D ---
@@ -94,6 +94,15 @@ public:
     /** Where each helper resolves, exactly as radio_module will spawn it (the deps card asks this).
      *  @return {ok, bundled, items:[{name, path, source:"env"|"bundled"|"path"|"missing"}]} */
     Q_INVOKABLE virtual QString checkHelpers() = 0;
+
+    // --- Same-Basecamp listeners (receiver#118) ---
+    /** The station's current signed announce, for a listener that shares this module's delivery node
+     *  (Receiver in the same Basecamp: a node never receives its own sends, so it can't hear us on the
+     *  network). Read-only. Exactly the plaintext the heartbeat last built, whether or not delivery
+     *  accepted the send. Empty while not announcing (stopped, not live yet, onion not ready) and for an
+     *  encrypted private stream (its listeners need the passphrase anyway).
+     *  @return {ok:true, announce:"<announce JSON>"|""} */
+    Q_INVOKABLE virtual QString getLocalAnnounce() = 0;
 };
 
 #define RadioModuleInterface_iid "org.logos.RadioModuleInterface"

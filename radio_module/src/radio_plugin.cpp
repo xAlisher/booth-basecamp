@@ -178,10 +178,10 @@ void RadioModulePlugin::initLogos(LogosAPI* api)
         qWarning() << "RadioModulePlugin: reaped" << reaped << "orphaned helper process(es)";
     // #11 — if a stream was active before a restart, re-spawn its origin with the same path/key.
     QTimer::singleShot(1500, this, [this]{ resumeStreamIfPersisted(); });
-    emit eventResponse("initialized", QVariantList() << "radio_module" << "0.2.2");
+    emit eventResponse("initialized", QVariantList() << "radio_module" << "0.2.3");
 }
 
-QString RadioModulePlugin::ping() { return ok("\"version\":\"0.2.2\""); }
+QString RadioModulePlugin::ping() { return ok("\"version\":\"0.2.3\""); }
 
 // ---------------------------------------------------------------------------
 // #2 spawn + #3 mint — start/stop the MediaMTX origin and return the OBS card.
@@ -467,6 +467,7 @@ QString RadioModulePlugin::regenerateOnion()
     if (!m_mediamtx) return err("not_streaming");
     if (m_privacy != QStringLiteral("onion")) return err("not_onion");
     killTorHost();
+    m_localAnnounce.clear();   // receiver#118: the old .onion is gone; the next heartbeat after onionReady refills it
     QDir(persistentHsDir()).removeRecursively();
     const QString e = ensureTorHost();
     if (!e.isEmpty()) return err(e);
@@ -625,7 +626,7 @@ QString RadioModulePlugin::stopStream()
     // config stays valid) but won't auto-resume on the next Basecamp restart. "⟳ New" rotates the key.
     saveStreamState(false);
     m_path.clear(); m_streamKey.clear(); m_streamName.clear(); m_lastStreamState.clear();
-    m_announceTopic.clear(); m_startedAt = 0; m_announceSeq = 0;
+    m_announceTopic.clear(); m_startedAt = 0; m_announceSeq = 0; m_localAnnounce.clear();   // receiver#118
     m_encrypt = false; m_encryptKey.clear(); m_streamPass.clear(); m_announceSeg.clear();  // #66
     m_privacy = QStringLiteral("public"); m_onion.clear(); m_onionReady = false; m_onionError.clear();
     return ok();
@@ -974,14 +975,22 @@ QString RadioModulePlugin::announceOnce()
     };
     // Gate: only announce once the origin is actually receiving the stream (#4).
     const QString state = streamState();
-    if (state != "live" && state != "receiving")
+    if (state != "live" && state != "receiving") {
+        m_localAnnounce.clear();   // receiver#118: not announcing → nothing for a same-Basecamp listener
         return result(false, "not_live", QString(), 0);
+    }
     // Onion mode: never announce until the hidden-service descriptor is published — otherwise we'd
     // either send a dead URL or (if onion is empty) fall back to the LAN IP, defeating the point.
-    if (m_privacy == "onion" && !m_onionReady)
+    if (m_privacy == "onion" && !m_onionReady) {
+        m_localAnnounce.clear();
         return result(false, "onion_not_ready", QString(), 0);
+    }
 
     const QString payload = buildAnnouncePayload(m_announceSeq);   // plaintext (also the test-seam view)
+    // receiver#118: what a listener on THIS delivery node would have heard, kept even when the send below is
+    // refused (no RLN membership, no peers): the local listener doesn't need the network. Never for an
+    // encrypted private stream.
+    m_localAnnounce = m_encrypt ? QString() : payload;
     if (!ensureDeliveryNode())
         return result(false, "no_delivery", payload, 0);  // gate passed; delivery just unavailable
 
@@ -1468,4 +1477,12 @@ QString RadioModulePlugin::checkHelpers()
     }
     return QString::fromUtf8(QJsonDocument(QJsonObject{{"ok", allOk}, {"bundled", allBundled}, {"items", items}})
                                  .toJson(QJsonDocument::Compact));
+}
+
+// receiver#118 — a Receiver in the same Basecamp shares this delivery node and never hears our own sends, so
+// it asks for the announce directly. Read-only; the receiver verifies the signature like any network copy.
+QString RadioModulePlugin::getLocalAnnounce()
+{
+    const QString a = (m_mediamtx && !m_encrypt) ? m_localAnnounce : QString();
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{"ok", true}, {"announce", a}}).toJson(QJsonDocument::Compact));
 }
