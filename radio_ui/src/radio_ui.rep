@@ -19,6 +19,10 @@ class RadioUi
     PROP(QString depsJson="{}" READONLY)             // #53 preflight: broadcast-helper availability + install
                                                      // hint — {ok,os,items:[{name,present}],installCmd}
 
+    PROP(QString rlnJson="{}" READONLY)              // RLN badge, read-only, every 10 s: {badge:{state,label},
+                                                     // relay:{row}, mix:{row}, sharedTopUp:{…}?, checkedAtMs}.
+                                                     // Row keys: src/rln_status.h. "{}" until the first read.
+
     SIGNAL(activity(QString line))                   // human-readable log line for the UI
 
     SLOT(QString startStream(QString configJson))    // spawns MediaMTX server-side → fire-and-forget

@@ -1,0 +1,14 @@
+{
+ "epochSizeSec": 600,
+ "message": "",
+ "mixEpochSizeSec": 10,
+ "mixMaxEpochGap": 3,
+ "mixRateLimit": 100,
+ "mixRegistryId": "logos:testnet:2756ac22cb2497e09aed09b7a9ff73d433b70218c9d0226291a1650ac23ea185",
+ "mixRlnIdentifier": "6d69782d726c6e2d7370616d2d70726f74656374696f6e2f7631000000000000",
+ "mode": "Core",
+ "rateLimit": 600,
+ "registryId": "logos:testnet:e72240617cdefc92c4f7ec302bbc0127e74ea426ec5680fcea4ba3058071c834",
+ "rlnIdentifier": "5e269b6a19fce081f5808b13442dcbc3522197638dd38df5a28bc4e55236b977",
+ "state": "Ready"
+}
