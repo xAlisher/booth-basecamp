@@ -1,9 +1,8 @@
 module delivery_module {
   version "0.4.0"
-  description "Logos Delivery Module, as Booth (radio_ui) reads it for the RLN badge: only the two delivery_module 0.4.0 reads it needs, same signatures as Receiver's contract (receiver-basecamp contracts/delivery_module.lidl). Optional dependency of radio_ui: radio_module already depends on delivery_module and creates the node; radio_ui never creates, starts or sends. Keep in step with logos-delivery-module src/delivery_module_plugin.h."
+  description "Logos Delivery Module, as Booth (radio_ui) reads it: one read, whether the node's RLN is Ready and which Messaging registry it uses. Optional dependency of radio_ui: radio_module already depends on delivery_module and creates the node; radio_ui never creates, starts or sends. Keep in step with logos-delivery-module src/delivery_module_plugin.h."
   category "protocol"
   depends []
 
-  method getConnectionStatus() -> result description "Connected | PartiallyConnected | Disconnected; fails before createNode has run (0.4.0)"
   method rlnState() -> result description "{state: Disabled|Initializing|Ready|Failed, message, registryId, rlnIdentifier, epochSizeSec, mixRegistryId?, mixRlnIdentifier?, mixEpochSizeSec?, ...} (0.4.0)"
 }

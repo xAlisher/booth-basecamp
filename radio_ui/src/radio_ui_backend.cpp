@@ -1,7 +1,6 @@
 #include "radio_ui_backend.h"
 #include "logos_sdk.h"        // generated: modules().radio_module (Qt-typed)
 #include "logos_types.h"
-#include "rln_status.h"       // RLN badge: rows per registry + the header badge (same as Receiver)
 
 #include <QDateTime>
 #include <QDir>
@@ -14,15 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
-#include <memory>
-
 namespace {
-// RLN badge poll: the same cadence and limits as Receiver, so both show the same state.
-constexpr int    kRlnRefreshMs    = 10000;      // RLN badge poll
-constexpr int    kRlnMembershipMs = 95 * 1000;  // rln_module answers get_membership_state within 90 s
-constexpr int    kRlnDeliveryMs   = 15 * 1000;  // delivery_module's reads are local
-constexpr qint64 kRlnStuckMs      = 120 * 1000; // a read with no reply by then is abandoned
-
 // ui-host child stderr is swallowed (basecamp#163) — trail to a file for headless diagnosis.
 void diag(const QString& m) {
     QFile f(QStringLiteral("/tmp/radio-diag.log"));
@@ -228,11 +219,11 @@ void RadioUiBackend::onContextReady()
     QObject::connect(m_poll, &QTimer::timeout, this, &RadioUiBackend::poll);
     m_poll->start();
     poll();
-    // RLN badge: first read after one interval (the node may still be coming up), then every 10 s.
     m_rlnTimer = new QTimer(this);
-    m_rlnTimer->setInterval(kRlnRefreshMs);
+    m_rlnTimer->setInterval(10 * 1000);
     QObject::connect(m_rlnTimer, &QTimer::timeout, this, &RadioUiBackend::refreshRln);
     m_rlnTimer->start();
+    refreshRln();
 }
 
 void RadioUiBackend::poll()
@@ -411,142 +402,41 @@ void RadioUiBackend::askModuleHelpers()
     }, Timeout());
 }
 
-// RLN badge. Logos Messaging on Testnet v0.4 needs an RLN membership per registry (Relay, Mix); the
-// node gets one by itself (an allocator found through discovery, else a funded registration), which can
-// take minutes, and until then nothing tells the person why. This reads the two answers that say where it
-// is, the same way rln_ui does (src/rln_status.*), and publishes them for the header badge.
-// Same code as Receiver's (receiver_ui_backend.cpp, rln-badge aea76ea): Booth and Receiver in one Basecamp
-// share one delivery node, so they must read and word it the same way.
-// Strictly read-only: no createNode/start from here, nothing registered, nothing funded. A missing
-// rln_module (optional dependency), a failed call or an unreadable answer reads as "can't check" (G2).
-namespace {
-QJsonObject rlnObjectOf(const QVariant& v)
-{
-    if (v.canConvert<QVariantMap>() && v.typeId() != QMetaType::QString)
-        return QJsonObject::fromVariantMap(v.toMap());
-    return QJsonDocument::fromJson(v.toString().toUtf8()).object();
-}
-QString rlnCallError(const logos::CallError& e)
-{
-    return QString::fromStdString(e.message.empty() ? e.code : e.message);
-}
-QVariantMap rlnUnreachable(const QString& module, const QString& why)
-{
-    return {{QStringLiteral("kind"), QString::fromLatin1(rln_status::kUnknown)},
-            {QStringLiteral("title"), QStringLiteral("Can't check")},
-            {QStringLiteral("detail"), QStringLiteral("Couldn't reach %1: %2").arg(module, why)}};
-}
-}  // namespace
-
+// Is this Basecamp's Messaging RLN membership active? On Testnet v0.4 an announce needs one, so without it
+// the station is live but listeners can't find it. Booth only reads the answer; the RLN Membership app
+// (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed call or an answer this
+// can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
 void RadioUiBackend::refreshRln()
 {
-    if (!isContextReady()) return;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (m_rlnInFlight) {
-        if (now - m_rlnStartedMs < kRlnStuckMs) return;
-        diag(QStringLiteral("rln: no reply in %1 s, abandoning that read").arg(kRlnStuckMs / 1000));
-        const QVariantMap row = rlnUnreachable(QStringLiteral("the messaging node"), QStringLiteral("no answer in 2 min"));
-        publishRln(row, row);
-    }
+    if (!isContextReady() || m_rlnInFlight) return;
     m_rlnInFlight = true;
-    m_rlnStartedMs = now;
-    const quint64 gen = ++m_rlnGen;
-    modules().delivery_module.rlnStateAsyncResult([this, gen](logos::AsyncResult<LogosResult> r) {
-        if (gen != m_rlnGen) return;
-        if (!r.ok() || !r.value.success) {
-            const QVariantMap row = rlnUnreachable(QStringLiteral("the messaging node"),
-                                                   !r.ok() ? rlnCallError(r.error) : r.value.error.toString());
-            publishRln(row, row);
-            return;
+    const auto done = [this](const QString& state) {
+        m_rlnInFlight = false;
+        if (state != messagingRln()) {
+            diag(QStringLiteral("rln: messaging %1").arg(state));
+            setMessagingRln(state);
         }
-        const QJsonObject state = rlnObjectOf(r.value.value);
-        if (state.value(QStringLiteral("state")).toString() == QLatin1String("Ready")) {
-            readRlnMemberships(state);
-            return;
-        }
-        // Not Ready: is there a node at all? getConnectionStatus fails before createNode has run.
-        modules().delivery_module.getConnectionStatusAsyncResult([this, gen, state](logos::AsyncResult<LogosResult> c) {
-            if (gen != m_rlnGen) return;
-            m_rlnNoneSinceMs.clear();   // not Ready: a later "No membership" starts a new hold
-            const bool nodeCreated = c.ok() && c.value.success;
-            publishRln(rln_status::rowBeforeQuery(state, rln_status::Registry::Messaging, nodeCreated),
-                       rln_status::rowBeforeQuery(state, rln_status::Registry::Mix, nodeCreated));
-        }, Timeout(kRlnDeliveryMs));
-    }, Timeout(kRlnDeliveryMs));
-}
-
-void RadioUiBackend::readRlnMemberships(const QJsonObject& rlnState)
-{
-    // Both rows are asked in parallel; publish once both answered.
-    struct Pending { QVariantMap relay, mix; int left = 2; };
-    auto pending = std::make_shared<Pending>();
-    const quint64 gen = m_rlnGen;
-    auto finish = [this, pending, gen] {
-        if (--pending->left == 0 && gen == m_rlnGen) publishRln(pending->relay, pending->mix);
     };
-    for (const rln_status::Registry which : {rln_status::Registry::Messaging, rln_status::Registry::Mix}) {
-        QVariantMap& slot = which == rln_status::Registry::Messaging ? pending->relay : pending->mix;
-        const QVariantMap before = rln_status::rowBeforeQuery(rlnState, which, true);
-        if (!before.isEmpty()) { slot = before; finish(); continue; }
-        const rln_status::Scope scope = rln_status::scopeFor(rlnState, which);
-        modules().rln_module.get_membership_stateAsyncResult(scope.registryId, scope.rlnIdentifier,
-            [this, pending, which, scope, finish](logos::AsyncResult<QString> r) {
-                QVariantMap& out = which == rln_status::Registry::Messaging ? pending->relay : pending->mix;
-                if (!r.ok()) {
-                    out = rlnUnreachable(QStringLiteral("the RLN module"), rlnCallError(r.error));
-                } else {
-                    // Two passes: the first tells whether it is delegating, the second words it with how
-                    // long this app has seen that.
-                    const QVariantMap first = rln_status::rowFromMembership(r.value, scope.epochSizeSec, 0);
-                    out = rln_status::rowFromMembership(r.value, scope.epochSizeSec,
-                                                        rlnTryingFor(scope.registryId, first));
-                }
-                out = rlnHoldNoMembership(scope.registryId, out);
-                finish();
-            }, Timeout(kRlnMembershipMs));
-    }
-}
-
-qint64 RadioUiBackend::rlnTryingFor(const QString& registryId, const QVariantMap& row)
-{
-    if (row.value(QStringLiteral("step")).toString() != QLatin1String("delegating")) {
-        m_rlnDelegatingSinceMs.remove(registryId);
-        return 0;
-    }
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 since = m_rlnDelegatingSinceMs.value(registryId, now);
-    m_rlnDelegatingSinceMs.insert(registryId, since);
-    return (now - since) / 1000;
-}
-
-// The node provisions its registries one after another; right after Relay turns active, Mix reads
-// "No membership" for ~10 s before its own search starts. Hold that as "Checking" for 60 s from when
-// this registry first read it (reset on any other answer), then show it as it is (rln_status).
-QVariantMap RadioUiBackend::rlnHoldNoMembership(const QString& registryId, const QVariantMap& row)
-{
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 since = rln_status::noMembershipSince(row, m_rlnNoneSinceMs.value(registryId, -1), now);
-    if (since < 0) m_rlnNoneSinceMs.remove(registryId);
-    else m_rlnNoneSinceMs.insert(registryId, since);
-    return rln_status::holdNoMembership(row, since, now);
-}
-
-void RadioUiBackend::publishRln(const QVariantMap& relay, const QVariantMap& mix)
-{
-    m_rlnInFlight = false;
-    const QVariantMap badge = rln_status::badge(relay, mix);
-    QVariantMap out{{QStringLiteral("badge"), badge},
-                    {QStringLiteral("relay"), relay},
-                    {QStringLiteral("mix"), mix},
-                    {QStringLiteral("checkedAtMs"), static_cast<double>(QDateTime::currentMSecsSinceEpoch())}};
-    const QVariantMap shared = rln_status::sharedTopUp(relay, mix);
-    if (!shared.isEmpty()) out.insert(QStringLiteral("sharedTopUp"), shared);
-    const QString state = badge.value(QStringLiteral("state")).toString();
-    if (state != m_rlnLastState) {
-        diag(QStringLiteral("rln: %1 (relay: %2 / %3; mix: %4 / %5)").arg(state,
-             relay.value(QStringLiteral("kind")).toString(), relay.value(QStringLiteral("detail")).toString().left(120),
-             mix.value(QStringLiteral("kind")).toString(), mix.value(QStringLiteral("detail")).toString().left(120)));
-        m_rlnLastState = state;
-    }
-    setRlnJson(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(out)).toJson(QJsonDocument::Compact)));
+    modules().delivery_module.rlnStateAsyncResult([this, done](logos::AsyncResult<LogosResult> r) {
+        if (!r.ok() || !r.value.success) { done(QStringLiteral("unknown")); return; }
+        const QVariant v = r.value.value;
+        const QJsonObject st = v.canConvert<QVariantMap>() && v.typeId() != QMetaType::QString
+            ? QJsonObject::fromVariantMap(v.toMap())
+            : QJsonDocument::fromJson(v.toString().toUtf8()).object();
+        const QString state = st.value(QStringLiteral("state")).toString();
+        if (state.isEmpty()) { done(QStringLiteral("unknown")); return; }
+        // Not Ready (Initializing, Failed, Disabled): the node can't prove an announce yet.
+        if (state != QLatin1String("Ready")) { done(QStringLiteral("inactive")); return; }
+        const QString registry = st.value(QStringLiteral("registryId")).toString();
+        const QString identifier = st.value(QStringLiteral("rlnIdentifier")).toString();
+        if (registry.isEmpty()) { done(QStringLiteral("unknown")); return; }
+        modules().rln_module.get_membership_stateAsyncResult(registry, identifier,
+            [done](logos::AsyncResult<QString> m) {
+                if (!m.ok()) { done(QStringLiteral("unknown")); return; }
+                const QJsonObject o = QJsonDocument::fromJson(m.value.toUtf8()).object();
+                const QString s = o.value(QStringLiteral("state")).toString();
+                if (s.isEmpty()) { done(QStringLiteral("unknown")); return; }
+                done(s == QLatin1String("active") ? QStringLiteral("active") : QStringLiteral("inactive"));
+            }, Timeout(95 * 1000));
+    }, Timeout(15 * 1000));
 }

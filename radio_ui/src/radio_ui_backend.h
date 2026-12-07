@@ -3,11 +3,8 @@
 #include "rep_radio_ui_source.h"          // generated from src/radio_ui.rep
 #include "logos_ui_plugin_context.h"       // LogosUiPluginContext + modules()
 
-#include <QHash>
-#include <QJsonObject>
 #include <QString>
 #include <QTimer>
-#include <QVariantMap>
 
 // radio_ui backend (#40) — universal ui_qml. Thin forwarder: SLOTs → modules().radio_module.*,
 // and an async poll mirrors radio_module's JSON state into the PROPs the QML binds to.
@@ -43,22 +40,12 @@ private:
     void applyStreamStatus(const QString& json);
     void applyDeliveryStatus(const QString& json);
     void applyStreamCard(const QString& json);
-    // RLN badge (same logic as Receiver, which shares this Basecamp's delivery node): read
-    // delivery_module.rlnState + rln_module.get_membership_state (strictly read-only: never createNode/start
-    // for this, never register or fund) and publish rlnJson.
+
+    // Messaging RLN membership: delivery_module.rlnState, then rln_module.get_membership_state for its
+    // Messaging registry. Strictly read-only (never createNode/start, register or fund). Publishes messagingRln.
     void refreshRln();
-    void readRlnMemberships(const QJsonObject& rlnState);
-    void publishRln(const QVariantMap& relay, const QVariantMap& mix);
-    qint64 rlnTryingFor(const QString& registryId, const QVariantMap& row);
-    QVariantMap rlnHoldNoMembership(const QString& registryId, const QVariantMap& row);
 
     QTimer* m_poll = nullptr;
-    // RLN badge poll: one read in flight at a time; when this app first saw each registry delegating.
     QTimer* m_rlnTimer = nullptr;
     bool    m_rlnInFlight = false;
-    qint64  m_rlnStartedMs = 0;   // when the read in flight started (a lost reply frees the poll after a cap)
-    quint64 m_rlnGen = 0;         // the read in flight; a reply from an abandoned read is dropped
-    QString m_rlnLastState;
-    QHash<QString, qint64> m_rlnDelegatingSinceMs;
-    QHash<QString, qint64> m_rlnNoneSinceMs;   // when each registry first read "No membership" (the 60 s hold)
 };

@@ -13,8 +13,6 @@ logos_module(
     SOURCES
         src/radio_ui_backend.h
         src/radio_ui_backend.cpp
-        src/rln_status.h
-        src/rln_status.cpp
     INCLUDE_DIRS
         src
 )

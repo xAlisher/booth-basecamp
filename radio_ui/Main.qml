@@ -5,7 +5,6 @@ import QtQuick.Dialogs   // #87 FileDialog/FolderDialog for the playlist (works 
 
 import Logos.Theme      // logos-design-system (native on RC3+ Basecamp) — skill: logos-design-system-adoption
 import Logos.Controls   // LogosText / LogosButton / LogosBadge / LogosComboBox / LogosTextField
-import Logos.Icons      // rln-badge: LogosIcons.close for the RLN panel
 
 // radio_ui — broadcast-only (#39), universal (#40), design-system (#41). Focused broadcaster.
 // Data layer: universal QtRO backend (logos.module("radio_ui") PROPs/SLOTs). Visuals: pure design
@@ -40,24 +39,14 @@ Item {
     }
     readonly property var deps: parseDeps(backend ? backend.depsJson : "")
 
-    // RLN badge: the backend reads the node (read-only) and publishes {badge, relay, mix, sharedTopUp?,
-    // checkedAtMs}; this view only renders it. Until the first read, or on a parse error, it is {} and the
-    // badge says "checking" (never a guessed state, G8). Same as Receiver: both read this Basecamp's one node.
-    readonly property var rln: {
-        if (!backend || !backend.rlnJson) return ({})
-        try { var o = JSON.parse(backend.rlnJson); return (o && o.badge) ? o : ({}) }
-        catch (e) { return ({}) }
-    }
-    readonly property string rlnState: root.rln.badge ? root.rln.badge.state : "checking"
-    property bool rlnOpen: false      // RLN detail panel, opened by tapping the RLN badge or the live hint
-    // On air (or going live) without an active RLN membership: the station plays, but its announce can't
-    // reach listeners on other nodes. Fail closed: anything but "active" counts (G2).
-    readonly property bool liveUndiscoverable: root.streamCard !== null && root.rlnState !== "active"
-
     // ── #87 Playlist source: stream audio files with no OBS / Liquidsoap ─────────
     function parsePlaylist(s) { if (!s) return {}; try { return JSON.parse(s) || {} } catch (e) { return {} } }
     readonly property var  playlist: parsePlaylist(backend ? backend.playlistJson : "")
     readonly property bool livePlaylist: root.streamCard !== null && root.streamCard.source === "playlist"
+    // On air, but this Basecamp's Messaging RLN membership isn't active (or couldn't be read): announces can't
+    // go out, so listeners can't find the station. Booth only says so; the RLN Membership app explains and fixes.
+    readonly property string messagingRln: backend && backend.messagingRln ? backend.messagingRln : "unknown"
+    readonly property bool liveUndiscoverable: root.streamCard !== null && root.messagingRln !== "active"
     property int  sourceTab: 0        // #87 audio source: 0 Playlist | 1 External (OBS, Liquidsoap…)
     property bool advOpen: false      // #94 Advanced section (visibility, privacy, identity, quality) folded by default
     property bool logOpen: false      // #94 activity log folded to its latest line while setting up
@@ -361,253 +350,6 @@ Item {
         Hint { text: "Listeners stream over Tor. Higher sounds better but may stutter on slow connections."; warn: root.plKbpsIdx === 3 }
     }
 
-    // rln-badge (same as Receiver): RLN detail panel: one block per registry (Relay, Mix) with what the node reports, and for a
-    // top-up the account and amount, copyable. Wording comes from the backend (src/rln_status.cpp, the same
-    // as rln_ui); this only lays it out. Data in, one signal out (G4).
-    component RlnPanel: Rectangle {
-        id: rlnPanel
-        property var relay: ({})
-        property var mix: ({})
-        property var shared: ({})
-        property real checkedAtMs: 0
-        property real maxHeight: Number.POSITIVE_INFINITY   // taller content scrolls inside the panel
-        signal closeRequested()
-        readonly property bool hasShared: rlnPanel.shared.totalTokens !== undefined
-
-        implicitHeight: Math.min(rlnCol.implicitHeight + 2 * Theme.spacing.medium, rlnPanel.maxHeight)
-        color: Theme.palette.backgroundSecondary; radius: Theme.spacing.radiusMedium
-        border.color: Theme.palette.borderHairline; border.width: 1
-
-        LogosScrollView {
-            id: rlnScroll
-            anchors { fill: parent; topMargin: Theme.spacing.medium; bottomMargin: Theme.spacing.medium }
-            contentHeight: rlnCol.implicitHeight
-
-            ColumnLayout {
-                id: rlnCol
-                x: Theme.spacing.medium
-                width: rlnScroll.width - 2 * Theme.spacing.medium
-                spacing: Theme.spacing.medium
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.small
-                    LogosText {
-                        Layout.fillWidth: true
-                        text: "RLN membership"
-                        font.pixelSize: Theme.typography.primaryText
-                        font.weight: Theme.typography.weightBold
-                        elide: Text.ElideRight
-                    }
-                    LogosIconButton {
-                        objectName: "rlnPanelClose"
-                        iconSource: LogosIcons.close
-                        flat: true
-                        size: Theme.controls.copyButton.size; iconSize: Theme.controls.copyButton.iconSize
-                        onClicked: rlnPanel.closeRequested()
-                    }
-                }
-                LogosText {
-                    Layout.fillWidth: true
-                    text: "Logos Messaging needs an RLN membership on each registry this node uses. The node gets them by itself: first from an allocator it looks for on the network, else by paying for one. Booth only reads where that is. Until Relay is active, listeners on other nodes can't find your station."
-                    color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
-                    wrapMode: Text.WordWrap
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    visible: rlnPanel.hasShared
-                    spacing: Theme.spacing.small
-                    LogosText {
-                        Layout.fillWidth: true
-                        text: "Both need a top-up from the same account"
-                        font.weight: Theme.typography.weightBold
-                        wrapMode: Text.WordWrap
-                    }
-                    RlnTopUp {
-                        Layout.fillWidth: true
-                        amountLabel: "Send in total"
-                        amountTokens: rlnPanel.shared.totalTokens || ""
-                        payer: rlnPanel.shared.payer || ""
-                        payerAddress: rlnPanel.shared.payerAddress || ""
-                        balanceTokens: rlnPanel.shared.balanceTokens || ""
-                        hasBalance: rlnPanel.shared.balanceTokens !== undefined
-                    }
-                }
-
-                RlnRegistryRow {
-                    objectName: "rlnRelayRow"
-                    Layout.fillWidth: true
-                    name: "Relay"
-                    purpose: "To send messages on Logos Messaging."
-                    row: rlnPanel.relay
-                    sharedTopUp: rlnPanel.hasShared
-                }
-                RlnRegistryRow {
-                    objectName: "rlnMixRow"
-                    Layout.fillWidth: true
-                    name: "Mix"
-                    purpose: "To send through Mix, which hides who sent a message."
-                    row: rlnPanel.mix
-                    sharedTopUp: rlnPanel.hasShared
-                }
-
-                LogosText {
-                    Layout.fillWidth: true
-                    text: rlnPanel.checkedAtMs > 0
-                          ? "Checked at " + Qt.formatTime(new Date(rlnPanel.checkedAtMs), "hh:mm:ss") + ". Rechecks every 10 seconds."
-                          : "Checking the messaging node…"
-                    color: Theme.palette.textMuted; font.pixelSize: Theme.typography.secondaryText
-                    wrapMode: Text.WordWrap
-                }
-            }
-        }
-    }
-
-    component RlnRegistryRow: ColumnLayout {
-        id: regRow
-        property string name
-        property string purpose
-        property var row: ({})
-        property bool sharedTopUp: false
-        readonly property string kind: regRow.row.kind || ""
-        readonly property bool topUp: regRow.kind === "topup"
-        spacing: Theme.spacing.tiny
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing.small
-            LogosText {
-                Layout.fillWidth: true
-                text: regRow.name
-                font.weight: Theme.typography.weightBold
-                elide: Text.ElideRight
-            }
-            LogosBadge {
-                objectName: regRow.objectName + ".badge"
-                text: ({ active: "Active", automatic: "In progress", topup: "Top-up needed",
-                         refused: "Refused", notStarted: "Not started", checking: "Checking" })[regRow.kind] || (regRow.kind ? "Unknown" : "Checking")
-                color: regRow.kind === "active" ? Theme.palette.success
-                     : regRow.kind === "automatic" ? Theme.palette.warning
-                     : (regRow.kind === "topup" || regRow.kind === "refused") ? Theme.palette.error
-                     : Theme.palette.textSecondary
-            }
-        }
-        LogosText {
-            Layout.fillWidth: true
-            text: regRow.purpose
-            color: Theme.palette.textMuted; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap
-        }
-        LogosText {
-            objectName: regRow.objectName + ".title"
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: regRow.row.title || ""
-            font.weight: Theme.typography.weightMedium
-            wrapMode: Text.WordWrap
-        }
-        LogosText {
-            objectName: regRow.objectName + ".detail"
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: regRow.topUp && regRow.sharedTopUp
-                  ? regRow.row.requiredTokens + " TestToken of the total above is for this one."
-                  : (regRow.row.detail || "")
-            color: Theme.palette.textSecondary
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-        }
-        RlnTopUp {
-            Layout.fillWidth: true
-            visible: regRow.topUp && !regRow.sharedTopUp
-            amountLabel: "Amount"
-            amountTokens: regRow.row.requiredTokens || ""
-            payer: regRow.row.payer || ""
-            payerAddress: regRow.row.payerAddress || ""
-            balanceTokens: regRow.row.balanceTokens || ""
-            hasBalance: regRow.row.balanceTokens !== undefined
-        }
-        LogosText {
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: regRow.row.breakdown || ""
-            color: Theme.palette.textMuted; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap
-        }
-        LogosText {
-            objectName: regRow.objectName + ".note"
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: regRow.row.note || ""
-            color: Theme.palette.textMuted; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-        }
-        // What to do about the funded fallback, worded by the backend from fallback_reason (rln_status::fallbackHint).
-        LogosText {
-            objectName: regRow.objectName + ".hint"
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: regRow.row.hint || ""
-            color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap
-        }
-    }
-
-    // Where to send, how much. Copy buttons put the full values on the clipboard: the LEZ address as the
-    // LEZ wallet takes it (base58), the hex form, and the amount in TestToken.
-    component RlnTopUp: ColumnLayout {
-        id: topUp
-        property string amountLabel
-        property string amountTokens
-        property string payer
-        property string payerAddress
-        property string balanceTokens
-        property bool hasBalance: false
-        function middle(s) { return s.length > 16 ? s.slice(0, 6) + "…" + s.slice(-6) : s }
-        spacing: Theme.spacing.small
-
-        GridLayout {
-            Layout.fillWidth: true
-            columns: Theme.windowClass(topUp.width) === "phone" ? 1 : 2   // labels above values on a phone
-            columnSpacing: Theme.spacing.medium
-            rowSpacing: Theme.spacing.tiny
-            LogosText { text: topUp.amountLabel; color: Theme.palette.textSecondary }
-            LogosCopyableText {
-                objectName: "rlnCopyAmount"
-                Layout.fillWidth: true
-                text: topUp.amountTokens + " TestToken"
-                copyText: topUp.amountTokens
-            }
-            LogosText { text: "To account"; color: Theme.palette.textSecondary }
-            LogosCopyableText {
-                objectName: "rlnCopyAddress"
-                Layout.fillWidth: true
-                text: topUp.middle(topUp.payerAddress)
-                copyText: topUp.payerAddress
-            }
-            LogosText { text: "Same, in hex"; color: Theme.palette.textMuted; font.pixelSize: Theme.typography.secondaryText }
-            LogosCopyableText {
-                objectName: "rlnCopyHex"
-                Layout.fillWidth: true
-                text: topUp.middle(topUp.payer)
-                copyText: topUp.payer
-                textColor: Theme.palette.textMuted
-            }
-            LogosText { visible: topUp.hasBalance; text: "Balance now"; color: Theme.palette.textSecondary }
-            LogosText {
-                Layout.fillWidth: true
-                visible: topUp.hasBalance
-                text: topUp.balanceTokens + " TestToken"
-            }
-        }
-        LogosText {
-            Layout.fillWidth: true
-            text: "Send it from the LEZ wallet app. The node registers by itself once the balance arrives; there is nothing to click here."
-            color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
-            wrapMode: Text.WordWrap
-        }
-    }
-
     // ── Background ────────────────────────────────────────────────────────────
     Rectangle { anchors.fill: parent; color: Theme.palette.background }
 
@@ -616,94 +358,25 @@ Item {
         spacing: 0
 
         // ── Header: title + status badges (LogosBadge) ────────────────────────
-        // rln-badge: the badges sit in a Flow (as in Receiver): right of the title on a wide window, on their own
-        // row under the title on a phone (Theme.windowClass), wrapping when they still don't fit. Placed by hand,
-        // not a GridLayout: one that switches columns on its own width latched the phone layout at 0 px.
-        Item {
-            id: header
+        RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 14; Layout.bottomMargin: 6
-            readonly property bool phone: Theme.windowClass(width) === "phone"
-            readonly property real gap: 8
-            implicitHeight: header.phone
-                ? titleCol.implicitHeight + header.gap + badgeFlow.implicitHeight
-                : Math.max(titleCol.implicitHeight, badgeFlow.implicitHeight)
-
+            spacing: 8
             ColumnLayout {
-                id: titleCol
-                x: 0
-                y: header.phone ? 0 : (header.height - height) / 2
-                width: Math.min(implicitWidth, header.width)
                 spacing: 1
                 LogosText { text: "Booth"; color: Theme.palette.text; font.pixelSize: Theme.typography.panelTitleText; font.weight: Theme.typography.weightBold }
                 LogosText { text: "Decentralized broadcast"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
             }
-            Flow {
-                id: badgeFlow
-                objectName: "headerBadges"
-                // badges' own width on one row; a wide window gives them that much (or what is left) at the right
-                readonly property real contentWidth: {
-                    var w = 0, n = 0
-                    for (var i = 0; i < children.length; i++)
-                        if (children[i].visible) { w += children[i].implicitWidth; n++ }
-                    return w + Math.max(0, n - 1) * spacing
-                }
-                readonly property real room: header.width - titleCol.width - header.gap
-                x: header.phone ? 0 : header.width - width
-                y: header.phone ? titleCol.height + header.gap : (header.height - height) / 2
-                width: header.phone ? header.width : Math.min(badgeFlow.room, badgeFlow.contentWidth)
+            Item { Layout.fillWidth: true }
+            RowLayout {
                 spacing: 8
-
-                // RLN badge: the messaging node's RLN memberships (Relay + Mix), summed up by the backend
-                // (rln_status::badge, same as Receiver). Colour = what it asks of you: green ok, amber the node is
-                // working on it, red it needs you (funds) or gave up, grey nothing to do or can't tell. Tap for detail.
-                LogosBadge {
-                    id: rlnBadge
-                    objectName: "rlnBadge"
-                    text: root.rln.badge ? root.rln.badge.label : "RLN: checking"
-                    color: root.rlnState === "active" ? Theme.palette.success
-                         : (root.rlnState === "allocator" || root.rlnState === "registering") ? Theme.palette.warning
-                         : (root.rlnState === "funds" || root.rlnState === "refused") ? Theme.palette.error
-                         : Theme.palette.textSecondary
-                    MouseArea {
-                        id: rlnBadgeArea
-                        objectName: "rlnBadgeTap"
-                        // tap target at least touch height, the badge itself stays badge-sized
-                        anchors.fill: parent
-                        anchors.topMargin: -Math.max(0, (Theme.size.touchTarget - parent.height) / 2)
-                        anchors.bottomMargin: anchors.topMargin
-                        hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: root.rlnOpen = !root.rlnOpen
-                    }
-                    LogosToolTip {
-                        // a desktop hover hint only; on a phone the tap is the way in (and a tip would run off the edge)
-                        visible: rlnBadgeArea.containsMouse && !root.rlnOpen && !header.phone
-                        placement: 7   // LogosToolTip.Bottom (see LogosToolTip.qml on the enum name)
-                        text: (root.rln.relay ? "Relay: " + (root.rln.relay.title || "") + ". " : "")
-                            + (root.rln.mix ? "Mix: " + (root.rln.mix.title || "") + ". " : "")
-                            + "Tap for details."
-                    }
-                }
-                LogosBadge { text: root.deliveryLabel(); color: root.deliveryColor() }
-                LogosBadge { visible: root.streamCard !== null; text: root.sourceLabel(); color: root.sourceColor() }
-                LogosBadge { visible: root.streamCard !== null && root.streamPrivacy === "onion"
+                Layout.alignment: Qt.AlignVCenter
+                LogosBadge { Layout.alignment: Qt.AlignVCenter; text: root.deliveryLabel(); color: root.deliveryColor() }
+                LogosBadge { Layout.alignment: Qt.AlignVCenter; visible: root.streamCard !== null; text: root.sourceLabel(); color: root.sourceColor() }
+                LogosBadge { Layout.alignment: Qt.AlignVCenter
+                             visible: root.streamCard !== null && root.streamPrivacy === "onion"
                              text: root.onionLabel(); color: root.onionColor() }
             }
-        }
-
-        // rln-badge: RLN detail, opened from the RLN badge or the live hint. Data in only (G4): the panel never
-        // reads the backend.
-        RlnPanel {
-            objectName: "rlnPanel"
-            Layout.fillWidth: true
-            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 6
-            visible: root.rlnOpen
-            relay: root.rln.relay || ({})
-            mix: root.rln.mix || ({})
-            shared: root.rln.sharedTopUp || ({})
-            checkedAtMs: root.rln.checkedAtMs || 0
-            maxHeight: root.height * 0.6
-            onCloseRequested: root.rlnOpen = false
         }
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.palette.borderHairline; Layout.topMargin: 6 }
@@ -927,34 +600,29 @@ Item {
                     Hint { visible: root.goLiveBlocker() !== ""; text: root.goLiveBlocker(); horizontalAlignment: Text.AlignHCenter }
                 }
 
-                // rln-badge: on air without an active RLN membership: say the station isn't discoverable yet,
-                // tap for the RLN panel. Sits right above the live card, outside it, so it wraps at phone width.
-                // The #98 activity line ("Not announcing yet: …") stays as it is.
-                Item {
+                // Live without an active Messaging membership: say so, and hand off to the RLN Membership app
+                // (basecamp.apps.launch: opens it, or the shell offers to install it). Booth never learns which.
+                ColumnLayout {
                     objectName: "liveUndiscoverable"
-                    visible: root.liveUndiscoverable
                     Layout.fillWidth: true
-                    implicitHeight: Math.max(Theme.size.touchTarget, ludRow.implicitHeight)
-                    RowLayout {
-                        id: ludRow
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                        spacing: 8
-                        LogosText {
-                            objectName: "liveUndiscoverableText"
-                            Layout.fillWidth: true; wrapMode: Text.WordWrap
-                            text: "Live, but listeners can't find it until RLN is ready"
-                            color: Theme.palette.warning; font.pixelSize: Theme.typography.secondaryText
-                        }
-                        LogosText {
-                            text: root.rlnOpen ? "Hide RLN" : "RLN details"
-                            color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
-                            font.underline: true
-                        }
+                    visible: root.liveUndiscoverable
+                    spacing: 6
+                    LogosText {
+                        objectName: "liveUndiscoverableText"
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: "Live, but listeners can't find your station yet: this Basecamp has no messaging membership."
+                        color: Theme.palette.warning
                     }
-                    MouseArea {
-                        objectName: "liveUndiscoverableTap"
-                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: root.rlnOpen = !root.rlnOpen
+                    LogosButton {
+                        objectName: "openRlnApp"
+                        text: "Open RLN Membership"
+                        onClicked: logos.request("basecamp.apps.launch", { app: "rln_ui" }, function (res) {})
+                    }
+                    LogosText {
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: "Not installed? It's in the Basecamp apps catalog at apps.alisher.xyz."
+                        color: Theme.palette.textTertiary
+                        font.pixelSize: Theme.typography.secondaryText
                     }
                 }
 
