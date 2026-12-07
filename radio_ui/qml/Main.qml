@@ -43,10 +43,9 @@ Item {
     function parsePlaylist(s) { if (!s) return {}; try { return JSON.parse(s) || {} } catch (e) { return {} } }
     readonly property var  playlist: parsePlaylist(backend ? backend.playlistJson : "")
     readonly property bool livePlaylist: root.streamCard !== null && root.streamCard.source === "playlist"
-    // On air, but this Basecamp's Messaging RLN membership isn't active (or couldn't be read): announces can't
-    // go out, so listeners can't find the station. Booth only says so; the RLN Membership app explains and fixes.
+    // This Basecamp's Messaging RLN membership, as the backend read it: "active" | "inactive" | "unknown".
+    // Only a read "inactive" shows the NO RLN badge (G8); the RLN Membership app explains and fixes it.
     readonly property string messagingRln: backend && backend.messagingRln ? backend.messagingRln : "unknown"
-    readonly property bool liveUndiscoverable: root.streamCard !== null && root.messagingRln !== "active"
     property int  sourceTab: 0        // #87 audio source: 0 Playlist | 1 External (OBS, Liquidsoap…)
     property bool advOpen: false      // #94 Advanced section (visibility, privacy, identity, quality) folded by default
     property bool logOpen: false      // #94 activity log folded to its latest line while setting up
@@ -103,6 +102,22 @@ Item {
     function applyPlaylist() {
         logos.watch(backend.setPlaylist(JSON.stringify(root.plConfig())), function(){ root.plDirty = false }, function(){})
     }
+    // What "No RLN" means, and the hand-off: basecamp.apps.launch opens the RLN Membership app, or the
+    // shell offers to install it. Booth never learns which (the shell answers the same either way).
+    RlnMissingDialog {
+        id: rlnDialog
+        objectName: "rlnMissingDialog"
+        parent: Overlay.overlay
+        onOpenRlnAppRequested: {
+            if (typeof logos !== "undefined" && typeof logos.request === "function")
+                // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+                // (not_declared) and the button then does nothing.
+                logos.request("basecamp.apps.launch", { app: "rln_ui" }, function (res) {
+                    console.log("[booth] basecamp.apps.launch rln_ui:", JSON.stringify(res))
+                })
+        }
+    }
+
     FileDialog {
         id: addFilesDialog
         title: "Add audio files"
@@ -358,24 +373,61 @@ Item {
         spacing: 0
 
         // ── Header: title + status badges (LogosBadge) ────────────────────────
-        RowLayout {
+        // Wide: title left, badges right. Phone: badges on their own row under the title, wrapping
+        // (a Flow, like the LEZ app's status chips), so none is pushed off the edge.
+        GridLayout {
+            id: header
+            readonly property bool compact: root.width < 480   // the page width, not the header's own (content-sized)
             Layout.fillWidth: true
             Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 14; Layout.bottomMargin: 6
-            spacing: 8
+            columns: compact ? 1 : 3
+            columnSpacing: 8
+            rowSpacing: 6
             ColumnLayout {
                 spacing: 1
                 LogosText { text: "Booth"; color: Theme.palette.text; font.pixelSize: Theme.typography.panelTitleText; font.weight: Theme.typography.weightBold }
                 LogosText { text: "Decentralized broadcast"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
             }
-            Item { Layout.fillWidth: true }
-            RowLayout {
+            Item { Layout.fillWidth: true; visible: !header.compact }
+            Flow {
+                id: headerChips
+                // One row of the visible chips: the width they ask for on a wide page.
+                readonly property real rowWidth: {
+                    var w = 0, n = 0
+                    for (var i = 0; i < children.length; i++)
+                        if (children[i].visible) { w += children[i].implicitWidth; n++ }
+                    return w + Math.max(0, n - 1) * spacing
+                }
                 spacing: 8
-                Layout.alignment: Qt.AlignVCenter
-                LogosBadge { Layout.alignment: Qt.AlignVCenter; text: root.deliveryLabel(); color: root.deliveryColor() }
-                LogosBadge { Layout.alignment: Qt.AlignVCenter; visible: root.streamCard !== null; text: root.sourceLabel(); color: root.sourceColor() }
-                LogosBadge { Layout.alignment: Qt.AlignVCenter
-                             visible: root.streamCard !== null && root.streamPrivacy === "onion"
+                Layout.alignment: header.compact ? Qt.AlignLeft : (Qt.AlignRight | Qt.AlignVCenter)
+                Layout.fillWidth: header.compact
+                Layout.preferredWidth: header.compact ? -1 : headerChips.rowWidth
+                Layout.maximumWidth: header.width
+                LogosBadge { text: root.deliveryLabel(); color: root.deliveryColor() }
+                LogosBadge { visible: root.streamCard !== null; text: root.sourceLabel(); color: root.sourceColor() }
+                LogosBadge { visible: root.streamCard !== null && root.streamPrivacy === "onion"
                              text: root.onionLabel(); color: root.onionColor() }
+                // No Messaging membership: announces can't go out, so listeners can't find the station.
+                // The LEZ app's ExplorerChip shape (badge, pointing cursor, tooltip, tap opens the dialog),
+                // inside a 44 px tap area.
+                Item {
+                    objectName: "rlnBadgeTap"
+                    visible: root.messagingRln === "inactive"
+                    implicitWidth: Math.max(Theme.size.touchTarget, rlnChip.implicitWidth)
+                    implicitHeight: Theme.size.touchTarget
+                    LogosBadge {
+                        id: rlnChip
+                        objectName: "rlnChip"
+                        anchors.top: parent.top   // tops line up with the other chips; the tap area reaches below
+                        text: qsTr("No RLN")
+                        color: Theme.palette.error
+                        ToolTip.visible: rlnChipHover.hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("This Basecamp has no messaging membership, so listeners can't find your station. Click for help.")
+                    }
+                    HoverHandler { id: rlnChipHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: rlnDialog.open() }
+                }
             }
         }
 
@@ -598,32 +650,6 @@ Item {
                         onClicked: root.startStream()
                     }
                     Hint { visible: root.goLiveBlocker() !== ""; text: root.goLiveBlocker(); horizontalAlignment: Text.AlignHCenter }
-                }
-
-                // Live without an active Messaging membership: say so, and hand off to the RLN Membership app
-                // (basecamp.apps.launch: opens it, or the shell offers to install it). Booth never learns which.
-                ColumnLayout {
-                    objectName: "liveUndiscoverable"
-                    Layout.fillWidth: true
-                    visible: root.liveUndiscoverable
-                    spacing: 6
-                    LogosText {
-                        objectName: "liveUndiscoverableText"
-                        Layout.fillWidth: true; wrapMode: Text.WordWrap
-                        text: "Live, but listeners can't find your station yet: this Basecamp has no messaging membership."
-                        color: Theme.palette.warning
-                    }
-                    LogosButton {
-                        objectName: "openRlnApp"
-                        text: "Open RLN Membership"
-                        onClicked: logos.request("basecamp.apps.launch", { app: "rln_ui" }, function (res) {})
-                    }
-                    LogosText {
-                        Layout.fillWidth: true; wrapMode: Text.WordWrap
-                        text: "Not installed? It's in the Basecamp apps catalog at apps.alisher.xyz."
-                        color: Theme.palette.textTertiary
-                        font.pixelSize: Theme.typography.secondaryText
-                    }
                 }
 
                 // credentials — bordered card (delivery-demo style), each field a labeled input block
