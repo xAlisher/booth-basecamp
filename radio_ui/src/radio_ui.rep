@@ -19,6 +19,11 @@ class RadioUi
     PROP(QString depsJson="{}" READONLY)             // #53 preflight: broadcast-helper availability + install
                                                      // hint — {ok,os,items:[{name,present}],installCmd}
 
+    PROP(QString messagingRln="unknown" READONLY)    // Messaging RLN membership, read every 10 s: "active" |
+                                                     // "inactive" (read: not active) | "unknown" (couldn't read).
+                                                     // Booth only says whether listeners can find the station;
+                                                     // the RLN Membership app (rln_ui) explains and fixes it.
+
     SIGNAL(activity(QString line))                   // human-readable log line for the UI
 
     SLOT(QString startStream(QString configJson))    // spawns MediaMTX server-side → fire-and-forget

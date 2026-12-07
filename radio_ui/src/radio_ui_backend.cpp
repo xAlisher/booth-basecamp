@@ -219,6 +219,11 @@ void RadioUiBackend::onContextReady()
     QObject::connect(m_poll, &QTimer::timeout, this, &RadioUiBackend::poll);
     m_poll->start();
     poll();
+    m_rlnTimer = new QTimer(this);
+    m_rlnTimer->setInterval(10 * 1000);
+    QObject::connect(m_rlnTimer, &QTimer::timeout, this, &RadioUiBackend::refreshRln);
+    m_rlnTimer->start();
+    refreshRln();
 }
 
 void RadioUiBackend::poll()
@@ -395,4 +400,43 @@ void RadioUiBackend::askModuleHelpers()
                                {"installCmd", QString()}, {"setenvBlock", QString()}, {"needsRelaunch", false}};
         setDepsJson(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
     }, Timeout());
+}
+
+// Is this Basecamp's Messaging RLN membership active? On Testnet v0.4 an announce needs one, so without it
+// the station is live but listeners can't find it. Booth only reads the answer; the RLN Membership app
+// (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed call or an answer this
+// can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
+void RadioUiBackend::refreshRln()
+{
+    if (!isContextReady() || m_rlnInFlight) return;
+    m_rlnInFlight = true;
+    const auto done = [this](const QString& state) {
+        m_rlnInFlight = false;
+        if (state != messagingRln()) {
+            diag(QStringLiteral("rln: messaging %1").arg(state));
+            setMessagingRln(state);
+        }
+    };
+    modules().delivery_module.rlnStateAsyncResult([this, done](logos::AsyncResult<LogosResult> r) {
+        if (!r.ok() || !r.value.success) { done(QStringLiteral("unknown")); return; }
+        const QVariant v = r.value.value;
+        const QJsonObject st = v.canConvert<QVariantMap>() && v.typeId() != QMetaType::QString
+            ? QJsonObject::fromVariantMap(v.toMap())
+            : QJsonDocument::fromJson(v.toString().toUtf8()).object();
+        const QString state = st.value(QStringLiteral("state")).toString();
+        if (state.isEmpty()) { done(QStringLiteral("unknown")); return; }
+        // Not Ready (Initializing, Failed, Disabled): the node can't prove an announce yet.
+        if (state != QLatin1String("Ready")) { done(QStringLiteral("inactive")); return; }
+        const QString registry = st.value(QStringLiteral("registryId")).toString();
+        const QString identifier = st.value(QStringLiteral("rlnIdentifier")).toString();
+        if (registry.isEmpty()) { done(QStringLiteral("unknown")); return; }
+        modules().rln_module.get_membership_stateAsyncResult(registry, identifier,
+            [done](logos::AsyncResult<QString> m) {
+                if (!m.ok()) { done(QStringLiteral("unknown")); return; }
+                const QJsonObject o = QJsonDocument::fromJson(m.value.toUtf8()).object();
+                const QString s = o.value(QStringLiteral("state")).toString();
+                if (s.isEmpty()) { done(QStringLiteral("unknown")); return; }
+                done(s == QLatin1String("active") ? QStringLiteral("active") : QStringLiteral("inactive"));
+            }, Timeout(95 * 1000));
+    }, Timeout(15 * 1000));
 }

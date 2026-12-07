@@ -1,0 +1,8 @@
+module rln_module {
+  version "0.20.0"
+  description "RLN Module, as Booth (radio_ui) uses it: one read, whether the Messaging membership is active. Optional dependency: never installed or loaded because of Booth (delivery_module 0.4 brings it). Read-only: Booth never starts, registers or funds a membership; the RLN Membership app (rln_ui) does the explaining. Keep in step with logos-rln-module rust-lib/rln_module.lidl."
+  category "blockchain"
+  depends []
+
+  method get_membership_state(registry_id: tstr, rln_identifier_hex: tstr) -> tstr description "{registry_id, state: active|pending|failed|expired|erased|unknown, leaf_index?, rate_limit?, failed_reason?, provisioning?: {...}} or {error: {class, kind}}"
+}

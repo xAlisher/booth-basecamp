@@ -41,5 +41,11 @@ private:
     void applyDeliveryStatus(const QString& json);
     void applyStreamCard(const QString& json);
 
+    // Messaging RLN membership: delivery_module.rlnState, then rln_module.get_membership_state for its
+    // Messaging registry. Strictly read-only (never createNode/start, register or fund). Publishes messagingRln.
+    void refreshRln();
+
     QTimer* m_poll = nullptr;
+    QTimer* m_rlnTimer = nullptr;
+    bool    m_rlnInFlight = false;
 };

@@ -37,7 +37,7 @@ public:
 
     // PluginInterface
     QString name() const override { return "radio_module"; }
-    QString version() const override { return "0.2.2"; }
+    QString version() const override { return "0.2.3"; }
     // initLogos is NOT a PluginInterface virtual (it's a commented-out TODO in interface.h);
     // the host calls it via the meta-object system, so declare it Q_INVOKABLE, not override.
     Q_INVOKABLE void initLogos(LogosAPI* api);
@@ -67,6 +67,7 @@ public:
     Q_INVOKABLE QString getPlaylistState() override;
     Q_INVOKABLE QString setNowPlaying(const QString& text) override;
     Q_INVOKABLE QString checkHelpers() override;   // #91
+    Q_INVOKABLE QString getLocalAnnounce() override;   // receiver#118 same-Basecamp listener
 
     // Test/IPC seam (#5): decode + ingest a station announce. Called by the delivery_module
     // messageReceived handler and directly by tests/direct_test.cpp. Not part of the IPC API.
@@ -193,6 +194,7 @@ private:
     QJsonObject m_playlistCfg;                           // {items, shuffle, loop}; persisted in station.json
     QString     m_nowPlayingOverride;                    // set by setNowPlaying(); wins over the track title
     QString     m_announceError;                         // #98 last delivery refusal of an announce ("" = sending fine)
+    QString     m_localAnnounce;                         // receiver#118 last announce the heartbeat built ("" = not announcing)
     void        ensurePlaylist();
     QString     playlistRtmpUrl() const;
     QString     startPlaylist();                         // "" ok, else an error code

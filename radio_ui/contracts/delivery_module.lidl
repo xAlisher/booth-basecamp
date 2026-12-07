@@ -1,0 +1,8 @@
+module delivery_module {
+  version "0.4.0"
+  description "Logos Delivery Module, as Booth (radio_ui) reads it: one read, whether the node's RLN is Ready and which Messaging registry it uses. Optional dependency of radio_ui: radio_module already depends on delivery_module and creates the node; radio_ui never creates, starts or sends. Keep in step with logos-delivery-module src/delivery_module_plugin.h."
+  category "protocol"
+  depends []
+
+  method rlnState() -> result description "{state: Disabled|Initializing|Ready|Failed, message, registryId, rlnIdentifier, epochSizeSec, mixRegistryId?, mixRlnIdentifier?, mixEpochSizeSec?, ...} (0.4.0)"
+}
