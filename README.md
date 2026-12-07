@@ -19,6 +19,13 @@ module** — Booth is broadcast-only.
 > (`radio_module` + `radio_ui`, ✓ Signed by xAlisher) — see [Install](#install-into-logos-basecamp).
 > Universal API (`modules().radio_module`) + design-system UI. Runs on Basecamp **v0.2+**: Start →
 > MediaMTX → credentials → signed announce published.
+> **v0.3.5** ([release](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.5)): **your own station in
+> Receiver, and RLN help from one place.** `radio_module` 0.2.3 answers `getLocalAnnounce`, so a Receiver in the same
+> Basecamp lists your station as "This Basecamp" (a node never receives its own messages, receiver#118). `radio_ui`
+> 0.3.5 shows a red **No RLN** chip when this Basecamp has no Messaging membership; it opens a dialog whose
+> **Open RLN Membership** hands off to the [RLN Membership](https://github.com/xAlisher/rln-basecamp) app
+> (`basecamp.apps.launch`), which shows why and how to fund it. Basecamp offers to install that app if it's missing.
+> The RLN status code Booth used to carry is gone.
 > **v0.3.3** ([release](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.3)): **Logos Testnet v0.4**
 > (delivery_module 0.4.0). `radio_module` 0.2.2 joins the redeployed `logos.test` network through its preset and
 > **requires RLN**: every announce carries an RLN proof, with the membership obtained automatically from the network's
@@ -219,19 +226,21 @@ cd ../radio_ui   && nix run .     # launches the UI in logos-standalone-app
 
 ### Install into Logos Basecamp
 
-**Signed release [v0.3.3](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.3)** (✓ Signed by
+**Signed release [v0.3.5](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.5)** (✓ Signed by
 xAlisher, no `--allow-unsigned`), for **Linux x86-64** and **macOS Apple Silicon**. Nothing else to install:
 `mediamtx`, `tor` and `ffmpeg` are bundled in `radio_module`. Needs `delivery_module` 0.4.0 and its RLN modules
 (the catalog installs them). Install both artifacts for your platform; `radio_ui` depends on `radio_module`.
+For RLN help, also install [RLN Membership](https://github.com/xAlisher/rln-basecamp) (`rln_ui`), or let Booth's
+**No RLN** chip offer it.
 
-**GUI (any platform):** Basecamp → Modules → Install LGX Package → `radio_module-0.2.2-<platform>.lgx`, then
-`radio_ui-0.3.2-<platform>.lgx` (`<platform>` = `linux-amd64` or `darwin-arm64`).
+**GUI (any platform):** Basecamp → Modules → Install LGX Package → `radio_module-0.2.3-<platform>.lgx`, then
+`radio_ui-0.3.5-<platform>.lgx` (`<platform>` = `linux-amd64` or `darwin-arm64`).
 
 **Linux CLI:**
 ```bash
 PROF=~/.local/share/Logos/LogosBasecamp
-base=https://github.com/xAlisher/booth-basecamp/releases/download/v0.3.3
-for a in radio_module-0.2.2 radio_ui-0.3.2; do
+base=https://github.com/xAlisher/booth-basecamp/releases/download/v0.3.5
+for a in radio_module-0.2.3 radio_ui-0.3.5; do
   curl -fL -o "$a-linux-amd64.lgx" "$base/$a-linux-amd64.lgx"
   lgpm --modules-dir "$PROF/modules" --ui-plugins-dir "$PROF/plugins" install --file "$a-linux-amd64.lgx"
 done
