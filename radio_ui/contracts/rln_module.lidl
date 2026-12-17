@@ -4,5 +4,5 @@ module rln_module {
   category "blockchain"
   depends []
 
-  method get_membership_state(registry_id: tstr, rln_identifier_hex: tstr) -> tstr description "{registry_id, state: active|pending|failed|expired|erased|unknown, leaf_index?, rate_limit?, failed_reason?, provisioning?: {...}} or {error: {class, kind}}"
+  method get_membership_state(registry_id: tstr, rln_identifier_hex: tstr) -> tstr description "{registry_id, state: pending|failed|active|grace_period|expired|erased_awaits_withdrawal|slashed|erased|unknown (usable: active|grace_period, 0.20.3), leaf_index?, rate_limit?, failed_reason?, provisioning?: {...}} or {error: {class, kind}}"
 }

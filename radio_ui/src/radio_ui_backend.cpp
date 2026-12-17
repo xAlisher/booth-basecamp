@@ -1,6 +1,7 @@
 #include "radio_ui_backend.h"
 #include "logos_sdk.h"        // generated: modules().radio_module (Qt-typed)
 #include "logos_types.h"
+#include "rln_membership.h"    // booth::rlnFromMembership: what the No RLN chip reads
 
 #include <QDateTime>
 #include <QDir>
@@ -402,10 +403,10 @@ void RadioUiBackend::askModuleHelpers()
     }, Timeout());
 }
 
-// Is this Basecamp's Messaging RLN membership active? On Testnet v0.4 an announce needs one, so without it
-// the station is live but listeners can't find it. Booth only reads the answer; the RLN Membership app
-// (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed call or an answer this
-// can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
+// Is this Basecamp's Messaging RLN membership usable (active or in its grace period)? On Testnet v0.4 an
+// announce needs one, so without it the station is live but listeners can't find it. Booth only reads the
+// answer; the RLN Membership app (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed
+// call or an answer this can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
 void RadioUiBackend::refreshRln()
 {
     if (!isContextReady() || m_rlnInFlight) return;
@@ -433,10 +434,7 @@ void RadioUiBackend::refreshRln()
         modules().rln_module.get_membership_stateAsyncResult(registry, identifier,
             [done](logos::AsyncResult<QString> m) {
                 if (!m.ok()) { done(QStringLiteral("unknown")); return; }
-                const QJsonObject o = QJsonDocument::fromJson(m.value.toUtf8()).object();
-                const QString s = o.value(QStringLiteral("state")).toString();
-                if (s.isEmpty()) { done(QStringLiteral("unknown")); return; }
-                done(s == QLatin1String("active") ? QStringLiteral("active") : QStringLiteral("inactive"));
+                done(booth::rlnFromMembership(QJsonDocument::fromJson(m.value.toUtf8()).object()));
             }, Timeout(95 * 1000));
     }, Timeout(15 * 1000));
 }
