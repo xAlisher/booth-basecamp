@@ -403,10 +403,10 @@ void RadioUiBackend::askModuleHelpers()
     }, Timeout());
 }
 
-// Is this Basecamp's Messaging RLN membership active? On Testnet v0.4 an announce needs one, so without it
-// the station is live but listeners can't find it. Booth only reads the answer; the RLN Membership app
-// (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed call or an answer this
-// can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
+// Is this Basecamp's Messaging RLN membership usable (active or in its grace period)? On Testnet v0.4 an
+// announce needs one, so without it the station is live but listeners can't find it. Booth only reads the
+// answer; the RLN Membership app (rln_ui, opened through basecamp.apps.launch) says why and what to do. A failed
+// call or an answer this can't read is "unknown", never "inactive" (G8); rln_module is an optional dependency.
 void RadioUiBackend::refreshRln()
 {
     if (!isContextReady() || m_rlnInFlight) return;
