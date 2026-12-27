@@ -43,8 +43,9 @@ Item {
     function parsePlaylist(s) { if (!s) return {}; try { return JSON.parse(s) || {} } catch (e) { return {} } }
     readonly property var  playlist: parsePlaylist(backend ? backend.playlistJson : "")
     readonly property bool livePlaylist: root.streamCard !== null && root.streamCard.source === "playlist"
-    // This Basecamp's Messaging RLN membership, as the backend read it: "active" | "inactive" | "unknown".
-    // Only a read "inactive" shows the NO RLN badge (G8); the RLN Membership app explains and fixes it.
+    // This Basecamp's Messaging RLN membership, as the backend read it (src/rln_membership.h):
+    // "active" (incl. grace period) | "acquiring" | "inactive" | "unknown". Only a read "inactive" shows the
+    // NO RLN badge and only "acquiring" the Getting membership one (G8); the RLN Membership app explains and fixes it.
     readonly property string messagingRln: backend && backend.messagingRln ? backend.messagingRln : "unknown"
     property int  sourceTab: 0        // #87 audio source: 0 Playlist | 1 External (OBS, Liquidsoap…)
     property bool advOpen: false      // #94 Advanced section (visibility, privacy, identity, quality) folded by default
@@ -427,6 +428,17 @@ Item {
                     }
                     HoverHandler { id: rlnChipHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: rlnDialog.open() }
+                }
+                // The node is getting a membership (submitted, or the allocator is working on it): not "No RLN".
+                LogosBadge {
+                    objectName: "rlnAcquiringChip"
+                    visible: root.messagingRln === "acquiring"
+                    text: qsTr("Getting membership…")
+                    color: Theme.palette.warning
+                    ToolTip.visible: rlnAcquiringHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("This Basecamp is getting a messaging membership. Until it has one, listeners can't find your station.")
+                    HoverHandler { id: rlnAcquiringHover }
                 }
             }
         }

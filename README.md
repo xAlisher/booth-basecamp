@@ -19,6 +19,9 @@ module** — Booth is broadcast-only.
 > (`radio_module` + `radio_ui`, ✓ Signed by xAlisher) — see [Install](#install-into-logos-basecamp).
 > Universal API (`modules().radio_module`) + design-system UI. Runs on Basecamp **v0.2+**: Start →
 > MediaMTX → credentials → signed announce published.
+> **v0.3.7** ([release](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.7)): Booth no longer says **No RLN** while a
+> Messaging membership is in its grace period (sending still works then), and shows **Getting membership…** while the
+> node is getting one.
 > **v0.3.6** ([release](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.6)): Basecamp shows the app as **Booth** in its tabs and sidebar (was `radio_ui`).
 > **v0.3.5**: **your own station in
 > Receiver, and RLN help from one place.** `radio_module` 0.2.3 answers `getLocalAnnounce`, so a Receiver in the same
@@ -227,7 +230,7 @@ cd ../radio_ui   && nix run .     # launches the UI in logos-standalone-app
 
 ### Install into Logos Basecamp
 
-**Signed release [v0.3.6](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.6)** (✓ Signed by
+**Signed release [v0.3.7](https://github.com/xAlisher/booth-basecamp/releases/tag/v0.3.7)** (✓ Signed by
 xAlisher, no `--allow-unsigned`), for **Linux x86-64** and **macOS Apple Silicon**. Nothing else to install:
 `mediamtx`, `tor` and `ffmpeg` are bundled in `radio_module`. Needs `delivery_module` 0.4.0 and its RLN modules
 (the catalog installs them). Install both artifacts for your platform; `radio_ui` depends on `radio_module`.
@@ -235,13 +238,13 @@ For RLN help, also install [RLN Membership](https://github.com/xAlisher/rln-base
 **No RLN** chip offer it.
 
 **GUI (any platform):** Basecamp → Modules → Install LGX Package → `radio_module-0.2.3-<platform>.lgx`, then
-`radio_ui-0.3.6-<platform>.lgx` (`<platform>` = `linux-amd64` or `darwin-arm64`).
+`radio_ui-0.3.7-<platform>.lgx` (`<platform>` = `linux-amd64` or `darwin-arm64`).
 
 **Linux CLI:**
 ```bash
 PROF=~/.local/share/Logos/LogosBasecamp
-base=https://github.com/xAlisher/booth-basecamp/releases/download/v0.3.6
-for a in radio_module-0.2.3 radio_ui-0.3.6; do
+base=https://github.com/xAlisher/booth-basecamp/releases/download/v0.3.7
+for a in radio_module-0.2.3 radio_ui-0.3.7; do
   curl -fL -o "$a-linux-amd64.lgx" "$base/$a-linux-amd64.lgx"
   lgpm --modules-dir "$PROF/modules" --ui-plugins-dir "$PROF/plugins" install --file "$a-linux-amd64.lgx"
 done

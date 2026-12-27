@@ -1,7 +1,7 @@
 {
   "name": "radio_ui",
   "display_name": "Booth",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "type": "ui_qml",
   "interface": "universal",
   "main": "radio_ui_plugin",

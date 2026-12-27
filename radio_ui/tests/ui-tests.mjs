@@ -58,6 +58,12 @@ test("radio_ui: activity log panel instantiates (#12)", async (app) => {
   await app.expectTexts(["Activity"]);
 });
 
+test("radio_ui: RLN chips instantiate (No RLN, Getting membership)", async (app) => {
+  // Which one shows is the backend's messagingRln (tests/rln_state_test.cpp checks that mapping);
+  // expectTexts ignores visibility, so this only proves both chips exist in the header.
+  await app.expectTexts(["No RLN", "Getting membership…"]);
+});
+
 // Tap-to-play with live stations needs delivery_module announces → cross-machine demo.
 // Note: the Start->OBS-card click-through spawns MediaMTX + needs a non-gated backend, so it is
 // verified in the running app / cross-machine demo, not this hermetic test.
